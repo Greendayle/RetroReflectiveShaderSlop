@@ -1,0 +1,8 @@
+# OS / editor junk — never commit these.
+#
+# NOTE: Unity .meta files ARE intentionally committed. They keep asset GUIDs
+# and importer settings stable across projects, which is required for a UPM
+# package (materials reference the shaders by GUID).
+.DS_Store
+Thumbs.db
+Desktop.ini
