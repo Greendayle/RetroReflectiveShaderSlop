@@ -6,7 +6,14 @@
 // via RetroOverlayBuilder on the build-time copy. The SOURCE prefab's mesh /
 // material / transform are never modified; the marker component is stripped from
 // the built avatar. Editor-only (runs in the build pipeline, never in-game).
+//
+// OPTIONAL integration: this whole file compiles only when the NDMF package is
+// installed — the editor asmdef defines RETRO_NDMF (versionDefines) when
+// "nadena.dev.ndmf" resolves. In projects without NDMF/Modular Avatar (e.g.
+// VRChat worlds) it compiles to nothing; the standalone Overlay Builder is
+// unaffected and the console stays clean.
 // =============================================================================
+#if RETRO_NDMF
 using nadena.dev.ndmf;
 using UnityEngine;
 
@@ -71,3 +78,4 @@ namespace RetroReflective
         }
     }
 }
+#endif // RETRO_NDMF
