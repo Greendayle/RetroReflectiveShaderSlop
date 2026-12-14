@@ -27,6 +27,18 @@
 //      object-wide zero when the region faces away (seen from behind). n and v
 //      are constant across the rigid billboard, so the whole halo dies together,
 //      regardless of _ImpostorMinDeg or cheap-vs-physical lobe.
+//   5. STANDALONE FALLBACK — meshes without the spawner's baked UV streams (a
+//      plain Unity plane / quad / any static mesh) read TEXCOORD1/TEXCOORD2 back
+//      as zero or garbage, which used to kill the glint (zero normal -> facing
+//      gate -> 0; garbage radius -> cross-fade closed). The vertex stage now
+//      VALIDATES the contract instead of trusting it: corners at exactly [-1,1]
+//      AND a unit-length baked normal => contract path (bit-identical to before);
+//      otherwise standalone path — radius -> 0 (the size clamp still guarantees
+//      a dot and the cross-fade stays open), normal -> the mesh's own NORMAL then
+//      the object's +Y axis, and the corner template + star shape come from the
+//      host mesh's uv0 remapped to [-1,1] (a Unity plane is a 121-vertex grid;
+//      per-vertex position normalization would collapse it onto the square's
+//      boundary). Meshes without uv0 get a degenerate corner and draw nothing.
 //
 // CROSS-FADE — fades OUT as the real region's angular diameter grows (close-up),
 // so impostor-when-far / real-geometry-when-near and the two never double-bright.
@@ -123,6 +135,7 @@ Shader "Retro Reflective/Impostor"
             struct appdata
             {
                 float4 vertex : POSITION;   // quad corner in [-1,1] (culling proxy)
+                float3 normal : NORMAL;     // mesh normal — standalone fallback only
                 float2 uv     : TEXCOORD0;  // 0..1 across the quad -> _ImpostorTex
                 float4 rect   : TEXCOORD1;  // region mask-uv rect (unused: colour is baked)
                 float4 data   : TEXCOORD2;  // x = regionRadiusWS, yzw = region normal (bone-local)
@@ -151,9 +164,29 @@ Shader "Retro Reflective/Impostor"
                 float3 camRight = UNITY_MATRIX_V[0].xyz;
                 float3 camUp    = UNITY_MATRIX_V[1].xyz;
 
+                // --- spawner-contract validation + standalone fallback ---
+                // Builder quads carry corners at EXACTLY [-1,1] and a
+                // unit-length baked region normal in TEXCOORD2. A mesh without
+                // those streams (a plain plane / quad / static mesh) reads them
+                // back as zero or arbitrary garbage (unbound DX slots), which
+                // fails this validation, so the standalone path takes over:
+                //   radius -> 0 (the size clamp still guarantees a dot; the
+                //            cross-fade stays fully open — there is no real
+                //            region to hand off to)
+                //   normal -> the mesh's own NORMAL, then the object's +Y axis
+                //   corner + star shape -> the host mesh's uv0 remapped to
+                //            [-1,1] (see the corner template below)
+                // Spawner quads pass through this path bit-identical.
+                float2 absXY  = abs(v.vertex.xy);
+                float  ext    = max(absXY.x, absXY.y);
+                float3 nLocal = v.data.yzw;
+                bool contract = (abs(ext - 1.0) < 1e-3)
+                             && (abs(dot(nLocal, nLocal) - 1.0) < 1e-3);
+
                 // --- size clamp: angular primary + pixel safety floor ---
-                float regionR   = v.data.x;
-                float tanHalfFov = unity_CameraInvProjection[1][1];          // = tan(fovY/2)
+                float regionR = contract ? v.data.x : 0.0;
+                regionR = (regionR > 1e-6) ? regionR : 0.0;              // NaN-safe
+                float tanHalfFov = unity_CameraInvProjection[1][1];      // = tan(fovY/2)
                 float radAng    = d * tan(radians(_ImpostorMinDeg) * 0.5);
                 float radPx     = _ImpostorMinPx * 2.0 * d * tanHalfFov / _ScreenParams.y;
                 float radius    = max(regionR, max(radAng, radPx));
@@ -161,19 +194,52 @@ Shader "Retro Reflective/Impostor"
                 // --- cross-fade: real region angular diameter vs threshold ---
                 float regionAngDeg = degrees(2.0 * atan(regionR / max(d, 1e-4)));
                 float half = max(_ImpostorFade * 0.5, 1e-4);
-                float t    = saturate((regionAngDeg - half) / half);          // 0 far .. 1 near
-                float fade = 1.0 - t * t * (3.0 - 2.0 * t);                   // smoothstep out
+                float t    = saturate((regionAngDeg - half) / half);      // 0 far .. 1 near
+                float fade = 1.0 - t * t * (3.0 - 2.0 * t);               // smoothstep out
+
+                // --- region normal: baked (contract) -> mesh NORMAL -> object +Y.
+                // The !(dot > eps) guard also catches NaN (NaN compares false). ---
+                float3x3 o2w = (float3x3)unity_ObjectToWorld;
+                float3 nObj;
+                if (contract)
+                {
+                    nObj = mul(o2w, float4(nLocal, 0.0));
+                }
+                else
+                {
+                    nObj = mul(o2w, float4(v.normal, 0.0));
+                    if (!(dot(nObj, nObj) > 1e-8))
+                        nObj = mul(o2w, float4(0.0, 1.0, 0.0, 0.0));
+                }
+
+                // --- corner template: contract quads use [-1,1] as-is; any
+                // other mesh takes its corners from its own uv0 remapped to
+                // [-1,1] (affine per triangle, tiles the square exactly once —
+                // a Unity plane is a 121-vertex grid, and per-vertex position
+                // normalization would collapse it onto the square's boundary).
+                // Meshes without uv0 get a degenerate corner and draw nothing.
+                float2 corner;
+                if (contract)
+                {
+                    corner = v.vertex.xy;
+                }
+                else
+                {
+                    corner = v.uv * 2.0 - 1.0;
+                }
 
                 // --- billboard: bias toward camera, expand along right/up ---
                 float3 biasDir = (d > 1e-4) ? (toCam / d) : float3(0, 0, 1);
                 float3 centerP = centerWS + biasDir * _ImpostorBias;
-                float2 corner  = v.vertex.xy;                                // [-1,1]
                 float3 worldP  = centerP + (camRight * corner.x + camUp * corner.y) * radius;
 
                 o.pos     = mul(UNITY_MATRIX_VP, float4(worldP, 1.0));
                 o.posWS   = centerWS;
-                o.nWS     = normalize(mul((float3x3)unity_ObjectToWorld, float4(v.data.yzw, 0.0)));
-                o.shapeUV = v.uv;
+                o.nWS     = normalize(nObj);
+                // Star shape mapped from the BILLBOARD corner: smooth per
+                // fragment for any host mesh, and identical to the spawner
+                // quad's uv0 on the contract path (corner == vertex position).
+                o.shapeUV = corner * 0.5 + 0.5;
                 o.maskUV  = lerp(v.rect.xy, v.rect.zw, v.uv);
                 o.fade    = fade;
                 return o;
@@ -246,6 +312,7 @@ Shader "Retro Reflective/Impostor"
             struct appdata
             {
                 float4 vertex : POSITION;
+                float3 normal : NORMAL;     // mesh normal — standalone fallback only
                 float2 uv     : TEXCOORD0;
                 float4 rect   : TEXCOORD1;
                 float4 data   : TEXCOORD2;
@@ -273,7 +340,15 @@ Shader "Retro Reflective/Impostor"
                 float3 camRight = UNITY_MATRIX_V[0].xyz;
                 float3 camUp    = UNITY_MATRIX_V[1].xyz;
 
-                float regionR    = v.data.x;
+                // Contract validation + standalone fallback (see ForwardBase).
+                float2 absXY  = abs(v.vertex.xy);
+                float  ext    = max(absXY.x, absXY.y);
+                float3 nLocal = v.data.yzw;
+                bool contract = (abs(ext - 1.0) < 1e-3)
+                             && (abs(dot(nLocal, nLocal) - 1.0) < 1e-3);
+
+                float regionR = contract ? v.data.x : 0.0;
+                regionR = (regionR > 1e-6) ? regionR : 0.0;
                 float tanHalfFov = unity_CameraInvProjection[1][1];
                 float radAng     = d * tan(radians(_ImpostorMinDeg) * 0.5);
                 float radPx      = _ImpostorMinPx * 2.0 * d * tanHalfFov / _ScreenParams.y;
@@ -284,15 +359,37 @@ Shader "Retro Reflective/Impostor"
                 float t    = saturate((regionAngDeg - half) / half);
                 float fade = 1.0 - t * t * (3.0 - 2.0 * t);
 
+                float3x3 o2w = (float3x3)unity_ObjectToWorld;
+                float3 nObj;
+                if (contract)
+                {
+                    nObj = mul(o2w, float4(nLocal, 0.0));
+                }
+                else
+                {
+                    nObj = mul(o2w, float4(v.normal, 0.0));
+                    if (!(dot(nObj, nObj) > 1e-8))
+                        nObj = mul(o2w, float4(0.0, 1.0, 0.0, 0.0));
+                }
+
+                float2 corner;
+                if (contract)
+                {
+                    corner = v.vertex.xy;
+                }
+                else
+                {
+                    corner = v.uv * 2.0 - 1.0;   // uv0 remapped (see ForwardBase)
+                }
+
                 float3 biasDir = (d > 1e-4) ? (toCam / d) : float3(0, 0, 1);
                 float3 centerP = centerWS + biasDir * _ImpostorBias;
-                float2 corner  = v.vertex.xy;
                 float3 worldP  = centerP + (camRight * corner.x + camUp * corner.y) * radius;
 
                 o.pos     = mul(UNITY_MATRIX_VP, float4(worldP, 1.0));
                 o.posWS   = centerWS;
-                o.nWS     = normalize(mul((float3x3)unity_ObjectToWorld, float4(v.data.yzw, 0.0)));
-                o.shapeUV = v.uv;
+                o.nWS     = normalize(nObj);
+                o.shapeUV = corner * 0.5 + 0.5;   // billboard-corner mapped (see ForwardBase)
                 o.maskUV  = lerp(v.rect.xy, v.rect.zw, v.uv);
                 o.fade    = fade;
                 UNITY_TRANSFER_SHADOW(o, o.shapeUV);

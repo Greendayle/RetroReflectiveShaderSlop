@@ -214,7 +214,20 @@ without any overlay:
   0..1, `uv1` = mask rect (vestigial), `uv2` = (region radius in metres,
   surface normal in parent-local space). Place the GO at the glint's centre
   — the shader billboards from the GO origin and clamps the on-screen size
-  with distance.
+  with distance. Assign the bundled
+  `Textures/Impostor_DiamondStar.png` to `_ImpostorTex` for the star shape
+  (a fresh material defaults to a plain white quad glow).
+
+  > **Standalone fallback** — the material also works on ANY mesh without the
+  > spawner's baked UV streams (a plain Unity plane, quad, static mesh). The
+  > shader validates the contract instead of trusting it: a missing `TEXCOORD2`
+  > falls back to the mesh's own normal (then the object's +Y axis) for the
+  > lobe and facing gate, and the corner template + star shape come from the
+  > host mesh's `uv0` remapped to a unit square, so the glint billboards at the
+  > clamped radius regardless of the host mesh's shape or vertex density
+  > (Unity's plane is a 121-vertex grid — position-based corners would not
+  > survive it). A mesh without UVs draws nothing. Spawner-built quads pass
+  > through this path bit-identical.
 
 > Built materials and any light-volume examples are project content and stay
 > in the consuming project under `Assets/RetroReflective/` — they are not part
