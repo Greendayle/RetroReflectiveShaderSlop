@@ -1,7 +1,7 @@
 {
   "name": "com.retrorefleciveslop.shaders",
   "displayName": "Retro Reflective Shaders",
-  "version": "0.2.0",
+  "version": "0.2.1",
   "unity": "2022.3",
   "description": "VRChat-safe retroreflective shader system: a per-light MRM retroreflective overlay plus a distance impostor glint, rendered over a unified-lit flat/toon base. Ships a standalone Retro Overlay Builder (works in worlds, no NDMF required) plus an optional Modular Avatar / NDMF build pass for auto-apply during avatar builds. Self-contained: bundles a vendored copy of the VRC Light Volumes shader include so it works in worlds with or without the Light Volumes package.",
   "author": {

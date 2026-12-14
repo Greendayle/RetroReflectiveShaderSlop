@@ -14,7 +14,10 @@ namespace RetroReflective
     [DisallowMultipleComponent]
     public class RetroOverlayTarget : MonoBehaviour
     {
-        [Tooltip("Overlay configuration. The _RetroMap MASK is the primary region mechanism.")]
+        [Tooltip("Overlay configuration — APPLIED BY THE NDMF BUILD PASS at Build & Test time. " +
+                 "This component is pure configuration: inert in the editor and at runtime, and " +
+                 "without NDMF use the menu Retro Reflective → Overlay Builder instead. " +
+                 "The _RetroMap MASK is the primary region mechanism.")]
         public RetroOverlaySettings settings = new RetroOverlaySettings();
 
         [Tooltip("Renderer to overlay. If left empty, uses this GameObject's own SkinnedMeshRenderer / MeshRenderer.")]

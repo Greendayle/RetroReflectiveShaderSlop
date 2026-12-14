@@ -64,23 +64,42 @@ namespace RetroReflective
         public RetroRegionInfo region;
         public bool skinned;
         public List<GameObject> impostorGOs;   // distance-impostor billboards (§3.7), null if not spawned
+        public List<string> meshAssetPaths;    // generated mesh .asset paths (window workflow); null = in-memory (NDMF)
     }
 
     public static class RetroOverlayBuilder
     {
-        /// <summary>Build a retro overlay for a skinned source renderer.</summary>
+        /// <summary>Build a retro overlay for a skinned source renderer. Generated
+        /// meshes stay in-memory (NDMF build-time behaviour).</summary>
         public static RetroOverlayBuildResult Build(SkinnedMeshRenderer source, RetroOverlaySettings s)
+        {
+            return Build(source, s, null);
+        }
+
+        /// <summary>Build with generated meshes persisted as .asset files inside
+        /// <paramref name="meshAssetFolder"/> (authoring window). Null/empty folder =
+        /// in-memory meshes, identical to the two-argument overload.</summary>
+        public static RetroOverlayBuildResult Build(SkinnedMeshRenderer source, RetroOverlaySettings s, string meshAssetFolder)
         {
             if (source == null) throw new System.ArgumentNullException("source");
             if (s == null) throw new System.ArgumentNullException("settings");
             if (s.overlayMaterial == null)
                 throw new System.ArgumentException("overlayMaterial required", "settings");
             return BuildCore(source.sharedMesh, source.transform, source.bones, source.rootBone,
-                             source.updateWhenOffscreen, source.quality, s, true);
+                             source.updateWhenOffscreen, source.quality, s, true, meshAssetFolder);
         }
 
-        /// <summary>Build a retro overlay for a static source renderer.</summary>
+        /// <summary>Build a retro overlay for a static source renderer. Generated
+        /// meshes stay in-memory (NDMF build-time behaviour).</summary>
         public static RetroOverlayBuildResult Build(MeshRenderer source, RetroOverlaySettings s)
+        {
+            return Build(source, s, null);
+        }
+
+        /// <summary>Build with generated meshes persisted as .asset files inside
+        /// <paramref name="meshAssetFolder"/> (authoring window). Null/empty folder =
+        /// in-memory meshes, identical to the two-argument overload.</summary>
+        public static RetroOverlayBuildResult Build(MeshRenderer source, RetroOverlaySettings s, string meshAssetFolder)
         {
             if (source == null) throw new System.ArgumentNullException("source");
             if (s == null) throw new System.ArgumentNullException("settings");
@@ -89,12 +108,12 @@ namespace RetroReflective
             MeshFilter mf = source.GetComponent<MeshFilter>();
             if (mf == null || mf.sharedMesh == null)
                 throw new System.ArgumentException("source renderer has no mesh", "source");
-            return BuildCore(mf.sharedMesh, source.transform, null, null, false, SkinQuality.Bone4, s, false);
+            return BuildCore(mf.sharedMesh, source.transform, null, null, false, SkinQuality.Bone4, s, false, meshAssetFolder);
         }
 
         static RetroOverlayBuildResult BuildCore(Mesh srcMesh, Transform srcXform, Transform[] bones,
                                                  Transform rootBone, bool updateWhenOffscreen, SkinQuality quality,
-                                                 RetroOverlaySettings s, bool skinned)
+                                                 RetroOverlaySettings s, bool skinned, string meshAssetFolder)
         {
             // --- Step 2: duplicate geometry (weights + bind poses ride along) ---
             Mesh overlayMesh = Object.Instantiate(srcMesh);
@@ -140,20 +159,35 @@ namespace RetroReflective
                 }
             }
 
+            // --- mesh persistence (authoring-window workflow only) ---
+            // The window passes an output folder: every generated mesh becomes a
+            // real .asset file beside the materials. In-memory meshes have no
+            // fileID, so scene/prefab saves, reloads and the SDK's asset pipeline
+            // silently drop their references (the "overlay vanished after upload"
+            // failure). The NDMF pass passes no folder: build-time-only meshes are
+            // correct there — regenerated inside every avatar build, never persisted.
+            List<string> meshAssetPaths = string.IsNullOrEmpty(meshAssetFolder) ? null : new List<string>();
+            if (wantOverlay && meshAssetPaths != null)
+                meshAssetPaths.Add(PersistMeshAsset(overlayMesh, meshAssetFolder, srcXform.name + "_RetroOverlay"));
+
             var result = new RetroOverlayBuildResult {
                 overlayGO = go,
                 overlayMesh = overlayMesh,
                 region = region,
                 skinned = skinned,
+                meshAssetPaths = meshAssetPaths,
             };
             // §3.7 distance impostor (Impostor / Both): one billboard per connected
             // shine region, bone-parented. Reads the culled overlay mesh above.
             if (wantImpostor)
-                result.impostorGOs = RetroImpostorSpawner.Spawn(overlayMesh, srcXform, bones, region, s);
+                result.impostorGOs = RetroImpostorSpawner.Spawn(overlayMesh, srcXform, bones, region, s,
+                                                                meshAssetFolder, meshAssetPaths);
 
             // Impostor-only: the culled overlay mesh was purely the spawner's scratch
             // input — nothing owns it, so drop it (the billboard quads are independent
-            // meshes and survive on their own).
+            // meshes and survive on their own). Only ever an in-memory mesh: a
+            // persisted overlay exists solely in Overlay/Both mode (wantOverlay), so
+            // this can never delete a .asset file.
             if (!wantOverlay)
             {
                 if (Application.isPlaying) Object.Destroy(overlayMesh);
@@ -441,6 +475,44 @@ namespace RetroReflective
                 // Per-submesh index rewrite; vertices (and their skin weights /
                 // bind poses) are untouched, so skinning stays valid by construction.
                 overlayMesh.SetTriangles(keptPerSub[i], i);
+            }
+        }
+
+        // ---------------------------------------------------------------------
+        // Asset persistence (authoring-window workflow; NDMF passes no folder)
+        // ---------------------------------------------------------------------
+
+        /// <summary>
+        /// Saves a generated mesh as a .asset file inside <paramref name="folder"/>
+        /// and returns its asset path. An existing asset at the same path is
+        /// replaced (rebuilds regenerate deterministically named output). The mesh
+        /// instance is unchanged — it simply becomes persistent, so renderer
+        /// references survive scene/prefab saves, reloads and the SDK's asset
+        /// pipeline.
+        /// </summary>
+        internal static string PersistMeshAsset(Mesh mesh, string folder, string assetName)
+        {
+            EnsureAssetFolder(folder);
+            string path = folder.TrimEnd('/') + "/" + assetName + ".asset";
+            if (UnityEditor.AssetDatabase.LoadAssetAtPath<UnityEngine.Object>(path) != null)
+                UnityEditor.AssetDatabase.DeleteAsset(path);
+            UnityEditor.AssetDatabase.CreateAsset(mesh, path);
+            return path;
+        }
+
+        /// <summary>Ensures an Assets-relative folder exists (creates any missing
+        /// intermediate folders). Idempotent.</summary>
+        internal static void EnsureAssetFolder(string assetFolder)
+        {
+            if (string.IsNullOrEmpty(assetFolder)) return;
+            if (UnityEditor.AssetDatabase.IsValidFolder(assetFolder)) return;
+            string parent = "Assets";
+            foreach (string part in assetFolder.Split('/'))
+            {
+                string next = (parent == "Assets") ? ("Assets/" + part) : (parent + "/" + part);
+                if (!UnityEditor.AssetDatabase.IsValidFolder(next))
+                    UnityEditor.AssetDatabase.CreateFolder(parent, part);
+                parent = next;
             }
         }
     }

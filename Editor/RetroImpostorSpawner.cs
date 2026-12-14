@@ -32,10 +32,23 @@ namespace RetroReflective
 {
     public static class RetroImpostorSpawner
     {
-        /// <summary>Spawn one billboard per connected shine region. Returns the GOs.</summary>
+        /// <summary>Spawn one billboard per connected shine region. Returns the GOs.
+        /// Quad meshes stay in-memory (NDMF build-time behaviour).</summary>
         public static List<GameObject> Spawn(Mesh overlayMesh, Transform srcXform,
                                              Transform[] bones, RetroRegionInfo region,
                                              RetroOverlaySettings s)
+        {
+            return Spawn(overlayMesh, srcXform, bones, region, s, null, null);
+        }
+
+        /// <summary>Spawn with each billboard quad persisted as a .asset file inside
+        /// <paramref name="meshAssetFolder"/> (authoring window). Null/empty folder =
+        /// in-memory quads. <paramref name="createdMeshAssetPaths"/>, when non-null,
+        /// receives the persisted quad asset paths.</summary>
+        public static List<GameObject> Spawn(Mesh overlayMesh, Transform srcXform,
+                                             Transform[] bones, RetroRegionInfo region,
+                                             RetroOverlaySettings s,
+                                             string meshAssetFolder, List<string> createdMeshAssetPaths)
         {
             var result = new List<GameObject>();
             if (overlayMesh == null || srcXform == null) return result;
@@ -184,8 +197,16 @@ namespace RetroReflective
                 }
 
                 // --- build the billboard quad GO ---
-                Mesh quad = BuildQuadMesh(radiusWS, normalLocal, rect);
                 string goName = srcXform.name + "_RetroImpostor" + (compTris.Count > 1 ? ("_" + compIndex) : "");
+                Mesh quad = BuildQuadMesh(radiusWS, normalLocal, rect);
+                // Persist the quad as a real asset (window workflow) so the
+                // MeshFilter reference survives saves/reloads/uploads. In-memory
+                // quads (NDMF) are fine — the build bundles them immediately.
+                if (!string.IsNullOrEmpty(meshAssetFolder))
+                {
+                    string quadPath = RetroOverlayBuilder.PersistMeshAsset(quad, meshAssetFolder, goName);
+                    if (createdMeshAssetPaths != null) createdMeshAssetPaths.Add(quadPath);
+                }
                 var go = new GameObject(goName);
                 go.transform.SetParent(parent, false);
                 go.transform.localRotation = Quaternion.identity;
@@ -316,7 +337,9 @@ namespace RetroReflective
         // The template ships inside this package. Resolve it from the package path,
         // falling back to a legacy project path, then a name-based search, so the
         // impostor still gets a template even if the bundled asset is relocated.
-        static Texture LoadDefaultStarTemplate()
+        // internal: the Overlay Builder window pre-loads the same texture into its
+        // shape field so the field never starts empty.
+        internal static Texture LoadDefaultStarTemplate()
         {
             string[] candidates = new string[] {
                 "Packages/com.retrorefleciveslop.shaders/Textures/Impostor_DiamondStar.png",

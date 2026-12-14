@@ -39,9 +39,13 @@ road-sign) look.
 
 - **Retro Overlay Builder** — menu **Retro Reflective → Overlay Builder**.
   Builds the overlay and/or the distance impostor for a target renderer; blank
-  material slots are written to real `.mat` files; impostor F0 / intensity /
-  sharpness persist into the materials. Build modes: `Overlay`, `Impostor`,
-  `Both`. Standalone — no NDMF or Modular Avatar required.
+  material slots are written to real `.mat` files and every generated mesh to
+  real `.asset` files, all in the overlay material's folder (the folder its
+  save dialog chose); impostor F0 / intensity / sharpness persist into the
+  materials. Build modes: `Overlay`, `Impostor`, `Both`. Standalone — no NDMF
+  or Modular Avatar required. The built GameObjects are scene-side and upload
+  as-is (the SDK bundles the live hierarchy); save the scene or apply them to
+  the prefab only to keep them across sessions.
 - **`RetroOverlayTarget`** marker + **NDMF build pass** *(optional — needs
   NDMF)* — declare "apply retro here at build time." The NDMF processor
   applies it to the build-time avatar copy; the source prefab is never
@@ -76,31 +80,141 @@ is editor-only and never ships in a player build, world or avatar.
 
 ## Install
 
-### Embedded (already set up in this project)
+Two variants — both fully self-contained (the Light Volumes include is
+vendored; no external dependencies).
 
-The package lives at `Packages/com.retrorefleciveslop.shaders/` and is
-auto-detected — no `manifest.json` entry required.
+### 1. ZIP download (drop-in folder)
 
-### Via Git (other projects)
+Download the repo ZIP (**Code → Download ZIP**) and extract the folder that
+contains `package.json` as a subfolder of either:
 
-Add to that project's `Packages/manifest.json`:
+- **`Packages/`** — becomes an *embedded package*, auto-detected by Unity
+  (no manifest entry required). This is how the dev project itself uses it.
+- **`Assets/`** — becomes a plain asset folder; the bundled `.asmdef` files
+  still create their assemblies (runtime + editor-only tooling) and the
+  shaders/textures import normally.
+
+It works right either way. Notes:
+
+- Keep the `.meta` files — GUIDs keep shader/material references stable.
+- The folder NAME does not matter (Unity reads the package identity from
+  `package.json`), so a GitHub ZIP root like `RetroReflectiveShaderSlop-main`
+  is fine — as long as `package.json` sits at that folder's root (if the ZIP
+  nests the package in a subfolder, extract the inner folder).
+- The impostor star template is resolved from the package path, then a legacy
+  project path, then by name search — so even an `Assets/` drop in an
+  arbitrary folder still finds it.
+
+### 2. Git URL (Package Manager)
+
+Unity **Window → Package Manager → “+” (top-left) → Install package from
+git URL**, then paste:
+
+```
+https://github.com/Greendayle/RetroReflectiveShaderSlop.git
+```
+
+Or put the same line into `Packages/manifest.json`:
 
 ```json
-"com.retrorefleciveslop.shaders": "https://github.com/<you>/<repo>.git"
+"com.retrorefleciveslop.shaders": "https://github.com/Greendayle/RetroReflectiveShaderSlop.git"
 ```
+
+The repository root must contain the package's `package.json` (the
+`com.retrorefleciveslop.shaders` folder contents, as-is). If the package
+lives in a subfolder of the repo, append `?path=/<folder>` to the URL.
+
+> In the dev project the package is *embedded* at
+> `Packages/com.retrorefleciveslop.shaders/` while the manifest also carries
+> the git URL — the embedded copy wins as long as the folder exists (Unity
+> gives embedded packages precedence). Remove the folder and the git
+> dependency takes over.
 
 ## Quick start
 
+Three ways to use the system — all VRChat-safe (Built-in RP, Forward,
+stereo-correct).
+
+### 1. Standalone toon surface
+
+Use the unified-lit flat/toon base directly — no tooling needed:
+
+1. Create a material with the shader **`Retro Reflective/Surface`** and
+   assign it to any renderer.
+2. Set **`_RetroMap`** (RGB = retro colour, A = mask — where the shine may
+   appear), plus `_BaseColor` / `_BaseTex` and an optional `[HDR]`
+   `_EmissionColor`.
+3. Tune the retro knobs: `_RetroPower`, `_RetroSharpness`, `_RetroF0`,
+   `_RetroModel` (Cheap Lobe / Physical MRM) and `_LVPerLight`.
+
+The base is dark when unlit (toon) unless emission is set; the retro term
+lights up per-light when the surface retro-aligns with the viewer — realtime
+lights, light probes, or VRC Light Volumes.
+
+### 2. Retro overlay over an existing renderer
+
+An additive overlay drawn on top of the source mesh — the source's mesh,
+material and transform are never modified. Two ways to apply it.
+
+**a) Builder window (standalone — any project, worlds included)**
+
 1. Menu **Retro Reflective → Overlay Builder**.
-2. Choose a target renderer (e.g. an eye mesh, a sign quad, ...) and a build
-   mode.
-3. Assign or create the overlay / impostor materials — the builder writes
-   `.mat` files for blank slots.
-4. *(Avatars with NDMF — optional)* For automatic application during the
-   avatar build, add a `RetroOverlayTarget` marker to the avatar (or the
-   target renderer's GameObject) and set its overlay material + build mode in
-   the inspector; the NDMF build pass applies it at Build & Test time. In
-   worlds (or any project without NDMF), steps 1–3 are the whole workflow.
+2. Drag the GameObject of the mesh you want to add retroreflection to into
+   the **Source GameObject** field (it needs a SkinnedMeshRenderer or
+   MeshRenderer — the resolved renderer is shown beneath the field).
+3. Optionally set the **Mask** (assign `_RetroMap`; "Bake mask into
+   geometry" is the primary region mechanism), a region pre-filter, and
+   the **Build mode** (`Overlay` / `Impostor` / `Both`).
+4. Assign an **Overlay material** — or leave it blank and the window asks
+   where to save one. Every asset the build generates (derived impostor
+   material, overlay mesh, impostor quads) lands in that material's folder
+   as real `.mat` / `.asset` files.
+5. Hit **Build** — the overlay/impostor GameObjects appear as scene-side
+   siblings of the source. Upload right away: the SDK bundles the live
+   hierarchy, so no scene save or prefab apply is needed. (Save the scene
+   or apply to the prefab only to keep the GameObjects across sessions —
+   the generated `.mat`/`.asset` files remain on disk either way.)
+
+**b) RetroOverlayTarget component (non-destructive — NDMF avatar builds)**
+
+1. **Select the mesh** you want to add retroreflection to — click its
+   GameObject in the Hierarchy (the component may live on the avatar root
+   or anywhere under it; put it on the target renderer's GameObject if
+   you prefer).
+2. **Add Component → type "Retro" → Retro Overlay Target**.
+3. In the component's **Settings** block: assign **Overlay Material**
+   (required — a material using the `Retro Reflective/Overlay` shader with
+   your `_RetroMap` assigned), pick **Build Mode**, and tune the
+   region/mask/impostor knobs. Optionally set **Target** to a specific
+   renderer instead of this GameObject's own.
+4. **Build & Test / upload** with the VRChat SDK: the NDMF pass builds the
+   overlay onto the build-time avatar copy. The source prefab is never
+   modified, and the component is stripped from the built avatar
+   (**Remove At Build**).
+
+> **The component is pure configuration** — it does nothing in the editor
+> or at runtime by itself; it is applied during an NDMF-enabled avatar
+> build. Without NDMF (e.g. a plain world project) the pass isn't
+> registered — use the Builder window (2a) instead. Everything is
+> auto-detected; the console stays clean either way.
+
+### 3. Impostor glint, standalone
+
+The distance impostor (camera-facing, angular-size-clamped glint) also works
+without any overlay:
+
+- **Via the window**: run the Builder with build mode **`Impostor`** — one
+  billboard per connected shine region, bone-parented (follows gaze), with
+  radius/normal/tint baked in.
+- **Directly**: a material with the shader **`Retro Reflective/Impostor`**
+  (`_ImpostorTex` = white star shape, `[HDR] _ImpostorTint` = glint colour,
+  plus `_ImpostorMinDeg` / `_ImpostorMinPx` / `_ImpostorFade` /
+  `_ImpostorBias` / `_ImpostorFacingGate`) on a quad following the spawner's
+  UV contract (see `RetroImpostorSpawner.BuildQuadMesh`): `uv0` = corner
+  0..1, `uv1` = mask rect (vestigial), `uv2` = (region radius in metres,
+  surface normal in parent-local space). Place the GO at the glint's centre
+  — the shader billboards from the GO origin and clamps the on-screen size
+  with distance.
 
 > Built materials and any light-volume examples are project content and stay
 > in the consuming project under `Assets/RetroReflective/` — they are not part
@@ -116,3 +230,10 @@ package is self-contained. See `Shaders/LightVolumes/LICENSE.md`.
 
 MIT — see `LICENSE.md` (covers this package's own code; the vendored Light
 Volumes include retains its own MIT license).
+
+## AI Disclosure
+
+Parts of this package — code, shaders, editor tooling, and documentation —
+were created with AI assistance using the **Qwen 4 35B** language model.
+The vendored VRC Light Volumes include is not AI-generated; it is
+third-party code under its own MIT license (see *Third-party code*).
